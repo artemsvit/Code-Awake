@@ -9,6 +9,26 @@ import XCTest
 @testable import Code_Awake
 
 final class AppLogicTests: XCTestCase {
+    func testLockAndDisplaySleepPolicyLocksBeforeSleepingDisplays() {
+        XCTAssertEqual(
+            LockAndDisplaySleepPolicy().commands,
+            [
+                SystemToolCommand(
+                    executablePath: "/usr/bin/open",
+                    arguments: ["-a", "ScreenSaverEngine"]
+                ),
+                SystemToolCommand(
+                    executablePath: "/System/Library/CoreServices/Menu Extras/User.menu/Contents/Resources/CGSession",
+                    arguments: ["-suspend"]
+                ),
+                SystemToolCommand(
+                    executablePath: "/usr/bin/pmset",
+                    arguments: ["displaysleepnow"]
+                )
+            ]
+        )
+    }
+
     func testAwakeAssertionPolicyLetsMacOSLockAndDisplaySleepWhenEnabled() {
         let policy = AwakeAssertionPolicy()
 
