@@ -40,7 +40,7 @@ struct Code_AwakeApp: App {
                 awakeController: awakeController,
                 launchAtLoginController: launchAtLoginController,
                 updateAction: checkForUpdatesManually,
-                lockScreenAction: lockScreenNow,
+                lockScreenAction: lockScreenAndSleepDisplaysNow,
                 donateAction: openDonatePage,
                 quitAction: {
                     awakeController.shutdown()
@@ -98,24 +98,36 @@ struct Code_AwakeApp: App {
         NSWorkspace.shared.open(url)
     }
 
-    private func lockScreenNow() {
-        launchSystemTool("/usr/bin/open", arguments: ["-a", "ScreenSaverEngine"])
-        launchSystemTool(
-            "/System/Library/CoreServices/Menu Extras/User.menu/Contents/Resources/CGSession",
-            arguments: ["-suspend"]
-        )
+    private func lockScreenAndSleepDisplaysNow() {
+        runSystemTools(LockAndDisplaySleepPolicy().commands[...])
     }
 
-    private func launchSystemTool(_ path: String, arguments: [String]) {
-        guard FileManager.default.isExecutableFile(atPath: path) else {
+    private func runSystemTools(_ commands: ArraySlice<SystemToolCommand>) {
+        guard let command = commands.first else {
+            return
+        }
+
+        let remainingCommands = commands.dropFirst()
+
+        guard FileManager.default.isExecutableFile(atPath: command.executablePath) else {
+            runSystemTools(remainingCommands)
             return
         }
 
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: path)
-        process.arguments = arguments
+        process.executableURL = URL(fileURLWithPath: command.executablePath)
+        process.arguments = command.arguments
+        process.terminationHandler = { _ in
+            DispatchQueue.main.async {
+                runSystemTools(remainingCommands)
+            }
+        }
 
-        try? process.run()
+        do {
+            try process.run()
+        } catch {
+            runSystemTools(remainingCommands)
+        }
     }
 }
 
@@ -155,7 +167,7 @@ private struct CodeAwakeMenuPanel: View {
                 toggleAction: {
                     awakeController.setAllowLockAndSleepEnabled(!awakeController.allowLockAndSleepEnabled)
                 },
-                tooltip: "Allow macOS to lock the screen or sleep while Code Awake is active.",
+                tooltip: "Use the normal macOS lock and display-sleep schedule while Code Awake keeps the Mac running.",
                 lockAction: lockScreenAction
             )
 
@@ -399,7 +411,7 @@ private struct MenuLockSleepRow: View {
                         .clipShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .help("Lock your screen now.")
+                .help("Lock the screen and turn displays off now.")
                 .transition(.scale.combined(with: .opacity))
             }
 

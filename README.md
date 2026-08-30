@@ -21,7 +21,7 @@ The app uses public Apple power-management APIs and Sparkle for direct-distribut
 | Feature | Details |
 | --- | --- |
 | Keep Mac Awake | Prevents idle system sleep and keeps network client sessions active. |
-| Lock & Sleep | Off keeps display sleep and lock away, then dims supported displays to 10% after one minute. On lets macOS lock and display-sleep timing work while the Mac stays awake. |
+| Lock & Sleep | Off keeps display sleep and lock away, then dims supported displays to 10% after one minute. On follows the normal macOS lock and display-sleep schedule while the Mac stays awake. Its lock button locks the screen and sleeps displays immediately. |
 | Closed Lid Workflows | Best-effort support when macOS allows closed-lid wake behavior, such as supported clamshell conditions. |
 | Auto Turn Off | Optional timer for turning awake mode off automatically. |
 | Launch at Login | Starts Code Awake with macOS so the menu bar control is ready. |

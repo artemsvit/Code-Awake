@@ -12,6 +12,28 @@ struct AwakePowerAssertion: Equatable {
     let reason: String
 }
 
+struct SystemToolCommand: Equatable {
+    let executablePath: String
+    let arguments: [String]
+}
+
+struct LockAndDisplaySleepPolicy {
+    let commands = [
+        SystemToolCommand(
+            executablePath: "/usr/bin/open",
+            arguments: ["-a", "ScreenSaverEngine"]
+        ),
+        SystemToolCommand(
+            executablePath: "/System/Library/CoreServices/Menu Extras/User.menu/Contents/Resources/CGSession",
+            arguments: ["-suspend"]
+        ),
+        SystemToolCommand(
+            executablePath: "/usr/bin/pmset",
+            arguments: ["displaysleepnow"]
+        )
+    ]
+}
+
 struct AwakeAssertionPolicy {
     private let systemAssertions = [
         AwakePowerAssertion(
