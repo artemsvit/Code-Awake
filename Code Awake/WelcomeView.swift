@@ -128,7 +128,7 @@ struct WelcomeView: View {
                 UseCaseRow(
                     icon: "lock",
                     title: "Optional Lock & Sleep",
-                    detail: "Choose between keeping the display/session awake or letting macOS lock and sleep the display while work continues."
+                    detail: "Choose between keeping the display/session awake or following the normal macOS lock and display-sleep schedule while work continues."
                 )
 
                 UseCaseRow(
