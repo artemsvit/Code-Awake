@@ -197,3 +197,23 @@ enum RuntimeEnvironment {
         environment["XCTestConfigurationFilePath"] != nil
     }
 }
+
+struct ClosedLidConditions: Equatable {
+    var externalPower: Bool?
+    var externalDisplay: Bool?
+    var keyboard = false
+    var pointer = false
+
+    var tooltip: String {
+        var missing: [String] = []
+        if externalPower != true { missing.append("external power") }
+        if externalDisplay != true { missing.append("external display") }
+        if !keyboard { missing.append("external keyboard") }
+        if !pointer { missing.append("external mouse or trackpad") }
+
+        let status = missing.isEmpty
+            ? "External power, display, keyboard and pointing device detected."
+            : "Could not confirm " + missing.joined(separator: ", ") + "."
+        return status + " macOS may still sleep when you close the lid."
+    }
+}

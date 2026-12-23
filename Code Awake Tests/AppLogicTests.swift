@@ -156,6 +156,54 @@ final class AppLogicTests: XCTestCase {
         XCTAssertFalse(policy.shouldRestoreDimming(isDimmed: true, currentIdleTime: nil))
     }
 
+    func testClosedLidTooltipReportsMissingConditions() {
+        var conditions = ClosedLidConditions(externalPower: false, externalDisplay: true, keyboard: true)
+        XCTAssertTrue(conditions.tooltip.contains("external power"))
+        XCTAssertTrue(conditions.tooltip.contains("mouse or trackpad"))
+        XCTAssertFalse(conditions.tooltip.contains("external display"))
+        conditions.externalPower = true
+        conditions.pointer = true
+        XCTAssertTrue(conditions.tooltip.contains("detected"))
+        XCTAssertTrue(conditions.tooltip.contains("may still sleep"))
+        conditions.externalDisplay = nil
+        XCTAssertTrue(conditions.tooltip.contains("Could not confirm external display"))
+    }
+
+    @MainActor
+    func testOffTimerRestartsAfterExpiryAndManualStop() async throws {
+        let suite = "CodeAwakeTests-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let deadlineKey = "keepAwakeOffTimerEndDate"
+        defaults.set(true, forKey: "keepAwakeEnabled")
+        defaults.set(30, forKey: "keepAwakeOffTimerMinutes")
+        defaults.set(0, forKey: "displayDimDelayMinutes")
+        defaults.set(Date().timeIntervalSince1970 + 0.5, forKey: deadlineKey)
+
+        let controller = AwakeController(defaults: defaults)
+        defer { controller.shutdown() }
+        guard controller.keepAwakeEnabled else {
+            throw XCTSkip("Awake mode unavailable on this Mac")
+        }
+        XCTAssertEqual(controller.keepAwakeRemainingSeconds, 1)
+        for _ in 0..<40 where controller.keepAwakeEnabled {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertFalse(controller.keepAwakeEnabled)
+        XCTAssertNil(defaults.object(forKey: deadlineKey))
+
+        for _ in 0..<2 {
+            XCTAssertTrue(controller.setKeepAwakeEnabled(true))
+            XCTAssertTrue(controller.keepAwakeEnabled)
+            XCTAssertEqual(controller.keepAwakeRemainingSeconds, 1800)
+            let deadline = defaults.double(forKey: deadlineKey)
+            controller.setAllowLockAndSleepEnabled(true)
+            XCTAssertEqual(defaults.double(forKey: deadlineKey), deadline)
+            controller.setKeepAwakeEnabled(false)
+            XCTAssertNil(defaults.object(forKey: deadlineKey))
+        }
+    }
+
     func testAutoTurnOffLabels() {
         XCTAssertEqual(AutoTurnOffFormatter.optionLabel(for: 0), "Infinity")
         XCTAssertEqual(AutoTurnOffFormatter.optionLabel(for: 30), "After 30 min")

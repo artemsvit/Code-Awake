@@ -11,6 +11,7 @@ import AppKit
 import CoreGraphics
 import IOKit.pwr_mgt
 import IOKit.ps
+import IOKit.hid
 
 final class AwakeController: ObservableObject {
     @Published private(set) var keepAwakeEnabled = false
@@ -56,7 +57,8 @@ final class AwakeController: ObservableObject {
     }
     private let assertionPolicy = AwakeAssertionPolicy()
     private let autoOffDeadlinePolicy = AutoOffDeadlinePolicy()
-    private lazy var autoOffNotificationController: AutoOffNotificationController = {
+    private lazy var autoOffNotificationController: AutoOffNotificationController? = {
+        guard !RuntimeEnvironment.isRunningTests() else { return nil }
         let controller = AutoOffNotificationController()
         controller.onExtend = { [weak self] in
             self?.extendKeepAwakeSession(by: 30 * 60)
@@ -77,22 +79,27 @@ final class AwakeController: ObservableObject {
         )
     }
 
-    init() {
-        keepAwakeEnabled = UserDefaults.standard.bool(forKey: keepAwakeDefaultsKey)
-        allowLockAndSleepEnabled = UserDefaults.standard.bool(forKey: allowLockAndSleepDefaultsKey)
-        allowClosedLidEnabled = UserDefaults.standard.bool(forKey: allowClosedLidDefaultsKey)
-        keepAwakeOffTimerMinutes = UserDefaults.standard.integer(forKey: keepAwakeOffTimerDefaultsKey)
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        keepAwakeEnabled = defaults.bool(forKey: keepAwakeDefaultsKey)
+        allowLockAndSleepEnabled = defaults.bool(forKey: allowLockAndSleepDefaultsKey)
+        allowClosedLidEnabled = defaults.bool(forKey: allowClosedLidDefaultsKey)
+        keepAwakeOffTimerMinutes = defaults.integer(forKey: keepAwakeOffTimerDefaultsKey)
         keepAwakeOffTimerEndDate = Self.initialOffTimerEndDate(
-            defaults: UserDefaults.standard,
+            defaults: defaults,
             key: keepAwakeOffTimerEndDateDefaultsKey
         )
         displayDimDelayMinutes = Self.initialDisplayDimDelayMinutes(
-            defaults: UserDefaults.standard,
+            defaults: defaults,
             key: displayDimDelayDefaultsKey
         )
-        recoverDisplayTransferSettingsFromPreviousDimmer()
+        if !RuntimeEnvironment.isRunningTests() {
+            recoverDisplayTransferSettingsFromPreviousDimmer()
+        }
         normalizeExpiredOffTimerSession()
-        autoOffNotificationController.configure()
+        autoOffNotificationController?.configure()
         startAppObservers()
         _ = updateAssertions()
     }
@@ -106,28 +113,28 @@ final class AwakeController: ObservableObject {
     @discardableResult
     func setKeepAwakeEnabled(_ isEnabled: Bool) -> Bool {
         keepAwakeEnabled = isEnabled
-        UserDefaults.standard.set(isEnabled, forKey: keepAwakeDefaultsKey)
+        defaults.set(isEnabled, forKey: keepAwakeDefaultsKey)
         return updateAssertions()
     }
 
     @discardableResult
     func setAllowLockAndSleepEnabled(_ isEnabled: Bool) -> Bool {
         allowLockAndSleepEnabled = isEnabled
-        UserDefaults.standard.set(isEnabled, forKey: allowLockAndSleepDefaultsKey)
+        defaults.set(isEnabled, forKey: allowLockAndSleepDefaultsKey)
         return updateAssertions()
     }
 
     @discardableResult
     func setAllowClosedLidEnabled(_ isEnabled: Bool) -> Bool {
         allowClosedLidEnabled = isEnabled
-        UserDefaults.standard.set(isEnabled, forKey: allowClosedLidDefaultsKey)
+        defaults.set(isEnabled, forKey: allowClosedLidDefaultsKey)
         return updateAssertions()
     }
 
     func setKeepAwakeOffTimerMinutes(_ minutes: Int) {
         let clampedMinutes = max(0, minutes)
         keepAwakeOffTimerMinutes = clampedMinutes
-        UserDefaults.standard.set(clampedMinutes, forKey: keepAwakeOffTimerDefaultsKey)
+        defaults.set(clampedMinutes, forKey: keepAwakeOffTimerDefaultsKey)
 
         if keepAwakeEnabled {
             setOffTimerEndDate(autoOffDeadlinePolicy.endDate(startingAt: Date(), minutes: clampedMinutes))
@@ -140,7 +147,7 @@ final class AwakeController: ObservableObject {
     func setDisplayDimDelayMinutes(_ minutes: Int) {
         let normalizedMinutes = Self.normalizedDisplayDimDelayMinutes(minutes)
         displayDimDelayMinutes = normalizedMinutes
-        UserDefaults.standard.set(normalizedMinutes, forKey: displayDimDelayDefaultsKey)
+        defaults.set(normalizedMinutes, forKey: displayDimDelayDefaultsKey)
 
         if displayDimPolicy.shouldManageDimming(
             keepAwakeEnabled: keepAwakeEnabled,
@@ -176,7 +183,7 @@ final class AwakeController: ObservableObject {
 
     func shutdown() {
         releaseAssertions()
-        cancelOffTimer()
+        stopOffTimerUpdates()
         stopBatteryMonitor()
         cancelDisplayDimTimer(restoreBrightness: true)
         cancelDisplayDimTest()
@@ -186,9 +193,9 @@ final class AwakeController: ObservableObject {
         if isEnabled {
             guard shouldAllowAwakeSession() else {
                 keepAwakeEnabled = false
-                UserDefaults.standard.set(false, forKey: keepAwakeDefaultsKey)
+                defaults.set(false, forKey: keepAwakeDefaultsKey)
                 releaseAssertions()
-                cancelOffTimer()
+                endOffTimerSession()
                 startBatteryMonitor()
                 cancelDisplayDimTimer(restoreBrightness: true)
                 return false
@@ -198,8 +205,8 @@ final class AwakeController: ObservableObject {
 
             if !didCreateAssertions {
                 keepAwakeEnabled = false
-                UserDefaults.standard.set(false, forKey: keepAwakeDefaultsKey)
-                cancelOffTimer()
+                defaults.set(false, forKey: keepAwakeDefaultsKey)
+                endOffTimerSession()
                 stopBatteryMonitor()
                 cancelDisplayDimTimer(restoreBrightness: true)
             }
@@ -214,7 +221,7 @@ final class AwakeController: ObservableObject {
         }
 
         releaseAssertions()
-        cancelOffTimer()
+        endOffTimerSession()
         stopBatteryMonitor()
         cancelDisplayDimTimer(restoreBrightness: true)
         errorMessage = nil
@@ -277,7 +284,7 @@ final class AwakeController: ObservableObject {
     }
 
     private func scheduleOffTimer() {
-        cancelOffTimer()
+        stopOffTimerUpdates()
 
         guard keepAwakeEnabled, keepAwakeOffTimerMinutes > 0 else {
             setOffTimerEndDate(nil)
@@ -298,7 +305,7 @@ final class AwakeController: ObservableObject {
         }
 
         if let warningDelay = autoOffDeadlinePolicy.warningDelay(until: keepAwakeOffTimerEndDate, now: Date()) {
-            autoOffNotificationController.scheduleWarning(after: warningDelay)
+            autoOffNotificationController?.scheduleWarning(after: warningDelay)
         }
 
         offTimer = Timer.scheduledTimer(
@@ -313,11 +320,17 @@ final class AwakeController: ObservableObject {
         }
     }
 
-    private func cancelOffTimer() {
+    private func endOffTimerSession() {
+        stopOffTimerUpdates()
+        setOffTimerEndDate(nil)
+    }
+
+    // Rescheduling and quitting preserve the deadline of an active session.
+    private func stopOffTimerUpdates() {
         offTimer?.invalidate()
         offTimer = nil
         keepAwakeRemainingSeconds = 0
-        autoOffNotificationController.cancelWarning()
+        autoOffNotificationController?.cancelWarning()
     }
 
     private func refreshOffTimerRemainingSeconds(until endDate: Date) -> Bool {
@@ -333,7 +346,7 @@ final class AwakeController: ObservableObject {
     }
 
     private func extendKeepAwakeSession(by seconds: TimeInterval) {
-        guard keepAwakeEnabled else {
+        guard keepAwakeEnabled, keepAwakeOffTimerEndDate != nil else {
             return
         }
 
@@ -343,8 +356,6 @@ final class AwakeController: ObservableObject {
             now: Date()
         )
         setOffTimerEndDate(endDate)
-        keepAwakeOffTimerMinutes = max(1, Int(ceil(endDate.timeIntervalSinceNow / 60)))
-        UserDefaults.standard.set(keepAwakeOffTimerMinutes, forKey: keepAwakeOffTimerDefaultsKey)
         scheduleOffTimer()
     }
 
@@ -352,9 +363,9 @@ final class AwakeController: ObservableObject {
         keepAwakeOffTimerEndDate = endDate
 
         if let endDate {
-            UserDefaults.standard.set(endDate.timeIntervalSince1970, forKey: keepAwakeOffTimerEndDateDefaultsKey)
+            defaults.set(endDate.timeIntervalSince1970, forKey: keepAwakeOffTimerEndDateDefaultsKey)
         } else {
-            UserDefaults.standard.removeObject(forKey: keepAwakeOffTimerEndDateDefaultsKey)
+            defaults.removeObject(forKey: keepAwakeOffTimerEndDateDefaultsKey)
         }
     }
 
@@ -365,7 +376,7 @@ final class AwakeController: ObservableObject {
 
         guard keepAwakeOffTimerEndDate > Date() else {
             keepAwakeEnabled = false
-            UserDefaults.standard.set(false, forKey: keepAwakeDefaultsKey)
+            defaults.set(false, forKey: keepAwakeDefaultsKey)
             setOffTimerEndDate(nil)
             return
         }
@@ -724,9 +735,9 @@ final class AwakeController: ObservableObject {
 
         errorMessage = batteryProtectionPolicy.pauseMessage
         keepAwakeEnabled = false
-        UserDefaults.standard.set(false, forKey: keepAwakeDefaultsKey)
+        defaults.set(false, forKey: keepAwakeDefaultsKey)
         releaseAssertions()
-        cancelOffTimer()
+        endOffTimerSession()
         cancelDisplayDimTimer(restoreBrightness: true)
     }
 
@@ -850,5 +861,52 @@ private final class DimOverlayContentView: NSView {
         formatter.dateStyle = .none
         formatter.timeStyle = .short
         clockLabel.stringValue = formatter.string(from: Date())
+    }
+}
+
+extension ClosedLidConditions {
+    static func current() -> Self {
+        var conditions = Self()
+        if let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+           let source = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() {
+            conditions.externalPower = source as String == kIOPSACPowerValue
+        }
+
+        // Online displays include mirrored screens that NSScreen may omit.
+        var count: UInt32 = 0
+        if CGGetOnlineDisplayList(0, nil, &count) == .success, count > 0 {
+            var displays = [CGDirectDisplayID](repeating: 0, count: Int(count))
+            if CGGetOnlineDisplayList(count, &displays, &count) == .success {
+                conditions.externalDisplay = displays.prefix(Int(count)).contains { CGDisplayIsBuiltin($0) == 0 }
+            }
+        }
+
+        // Read device capabilities only. Never open devices or monitor input.
+        var iterator: io_iterator_t = 0
+        guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOHIDDevice"), &iterator) == KERN_SUCCESS else {
+            return conditions
+        }
+        defer { IOObjectRelease(iterator) }
+        while case let device = IOIteratorNext(iterator), device != 0 {
+            defer { IOObjectRelease(device) }
+            func property(_ key: String) -> Any? {
+                IORegistryEntryCreateCFProperty(device, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
+            }
+            guard let transport = property(kIOHIDTransportKey) as? String,
+                  transport == "USB" || transport.hasPrefix("Bluetooth"),
+                  property(kIOHIDBuiltInKey) as? Bool != true,
+                  let pairs = property(kIOHIDDeviceUsagePairsKey) as? [[String: Int]] else { continue }
+            for pair in pairs {
+                switch (pair[kIOHIDDeviceUsagePageKey], pair[kIOHIDDeviceUsageKey]) {
+                case (kHIDPage_GenericDesktop, kHIDUsage_GD_Keyboard):
+                    conditions.keyboard = true
+                case (kHIDPage_GenericDesktop, kHIDUsage_GD_Mouse), (kHIDPage_Digitizer, kHIDUsage_Dig_TouchPad):
+                    conditions.pointer = true
+                default:
+                    break
+                }
+            }
+        }
+        return conditions
     }
 }

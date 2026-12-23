@@ -42,6 +42,7 @@ struct Code_AwakeApp: App {
                 updateAction: checkForUpdatesManually,
                 lockScreenAction: lockScreenNow,
                 donateAction: openDonatePage,
+                moreAppsAction: openProjectsPage,
                 quitAction: {
                     awakeController.shutdown()
                     NSApp.terminate(nil)
@@ -98,6 +99,14 @@ struct Code_AwakeApp: App {
         NSWorkspace.shared.open(url)
     }
 
+    private func openProjectsPage() {
+        guard let url = URL(string: "https://artsvit.com/projects.html") else {
+            return
+        }
+
+        NSWorkspace.shared.open(url)
+    }
+
     private func lockScreenNow() {
         launchSystemTool("/usr/bin/open", arguments: ["-a", "ScreenSaverEngine"])
         launchSystemTool(
@@ -122,11 +131,13 @@ struct Code_AwakeApp: App {
 private struct CodeAwakeMenuPanel: View {
     @ObservedObject var awakeController: AwakeController
     @ObservedObject var launchAtLoginController: LaunchAtLoginController
+    @State private var lidConditions = ClosedLidConditions()
     @State private var updateIconRotation = 0.0
 
     let updateAction: () -> Void
     let lockScreenAction: () -> Void
     let donateAction: () -> Void
+    let moreAppsAction: () -> Void
     let quitAction: () -> Void
 
     var body: some View {
@@ -164,11 +175,24 @@ private struct CodeAwakeMenuPanel: View {
                 title: "Allow Closed Lid",
                 icon: "laptopcomputer",
                 usesClosedLidIcon: true,
-                tooltip: "Best effort: request that macOS keeps your Mac awake with the lid closed. An external display, power, and input device may still be required.",
+                tooltip: lidConditions.tooltip,
                 action: {
                     awakeController.setAllowClosedLidEnabled(!awakeController.allowClosedLidEnabled)
                 }
             )
+            .task {
+                while !Task.isCancelled {
+                    lidConditions = .current()
+                    do {
+                        try await Task.sleep(for: .seconds(5))
+                    } catch {
+                        return
+                    }
+                }
+            }
+            .onHover { hovering in
+                if hovering { lidConditions = .current() }
+            }
 
             MenuTimerRow(
                 title: "Auto Turn Off",
@@ -213,6 +237,12 @@ private struct CodeAwakeMenuPanel: View {
                 icon: "cup.and.heat.waves",
                 tooltip: "Help keep Code Awake free and thoughtfully maintained.",
                 action: donateAction
+            )
+            MenuActionRow(
+                title: "More Apps",
+                icon: "square.grid.2x2",
+                tooltip: "Explore more projects by Artem Svitelskyi.",
+                action: moreAppsAction
             )
             MenuActionRow(
                 title: "Quit Code Awake",
@@ -313,7 +343,7 @@ private struct MenuToggleRow: View {
                 AwakeSwitch(isEnabled: isEnabled)
             }
             .buttonStyle(.plain)
-            .help("Turn \(title) \(isEnabled ? "off" : "on").")
+            .help(usesClosedLidIcon ? tooltip : "Turn \(title) \(isEnabled ? "off" : "on").")
         }
         .padding(.horizontal, 9)
         .frame(height: 36)
